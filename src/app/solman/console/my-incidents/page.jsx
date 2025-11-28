@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, AnimatePresence } from "framer-motion";
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, Suspense, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ChevronLeft,
@@ -11,8 +11,9 @@ import {
   MessageSquare,
   Paperclip,
   Info,
-  X
+  X,
 } from "lucide-react";
+import { supabase } from "@/lib/supabaseClient";
 
 function MyIncidentsContent() {
   const router = useRouter();
@@ -23,10 +24,83 @@ function MyIncidentsContent() {
   const [activeTab, setActiveTab] = useState("conversation");
   const [searchTerm, setSearchTerm] = useState("");
 
-  // Fetch tickets
+  // Set up Supabase Realtime subscription and auto-refresh
   useEffect(() => {
     fetchTickets();
-  }, []);
+
+    if (!supabase) {
+      console.warn(
+        "My Incidents: Supabase client not available for realtime subscription"
+      );
+      // Fallback to polling if realtime is not available
+      const interval = setInterval(fetchTickets, 15000);
+      return () => clearInterval(interval);
+    }
+
+    console.log(
+      "My Incidents: Setting up Realtime subscription for all Solman tickets"
+    );
+
+    // Set up Supabase Realtime subscription for solman_tickets table
+    // Listen for INSERT, UPDATE, and DELETE events for ALL tickets (no filtering)
+    const channel = supabase
+      .channel(`solman_tickets_all`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*", // Listen to all events (INSERT, UPDATE, DELETE)
+          schema: "public",
+          table: "solman_tickets",
+          // No filter - listen to all Solman ticket changes
+        },
+        (payload) => {
+          console.log(
+            "My Incidents: Realtime event received:",
+            payload.eventType,
+            payload
+          );
+
+          // Refresh tickets list when changes occur
+          if (
+            payload.eventType === "INSERT" ||
+            payload.eventType === "UPDATE" ||
+            payload.eventType === "DELETE"
+          ) {
+            console.log(
+              "My Incidents: Refreshing tickets after",
+              payload.eventType
+            );
+            fetchTickets();
+
+            // If a ticket was updated and it's currently selected, refresh its details
+            // Use a closure-safe approach by checking the current selectedTicket state
+            setSelectedTicket((current) => {
+              if (
+                current?.id === payload.new?.id &&
+                payload.eventType === "UPDATE"
+              ) {
+                // Refresh the selected ticket details
+                fetchTicketDetails(payload.new.id);
+              }
+              return current;
+            });
+          }
+        }
+      )
+      .subscribe((status) => {
+        console.log("My Incidents: Realtime subscription status:", status);
+      });
+
+    // Fallback: Auto-refresh every 30 seconds (less frequent since we have realtime)
+    const interval = setInterval(fetchTickets, 30000);
+
+    // Cleanup: unsubscribe from realtime and clear interval
+    return () => {
+      console.log("My Incidents: Cleaning up Realtime subscription");
+      supabase.removeChannel(channel);
+      clearInterval(interval);
+    };
+  }, []); // Only run once on mount - subscription handles all updates
 
   // Check if a ticket was just created
   useEffect(() => {
@@ -39,14 +113,42 @@ function MyIncidentsContent() {
   const fetchTickets = async () => {
     try {
       setLoading(true);
+      // Get logged-in user from localStorage
+      const userStr =
+        typeof window !== "undefined"
+          ? localStorage.getItem("tickit_user")
+          : null;
+      const user = userStr ? JSON.parse(userStr) : null;
+
+      if (!user || !user.user_id) {
+        console.error("User not found, cannot fetch tickets");
+        setTickets([]);
+        return;
+      }
+
+      console.log("My Incidents: Fetching tickets for user_id:", user.user_id);
+      console.log("My Incidents: User object:", user);
+
+      // Fetch ALL tickets from solman_tickets table (no filtering by assigned_to)
+      // All users can view all Solman tickets in the organization
       const response = await fetch("/api/solman/tickets");
       const result = await response.json();
 
+      console.log("My Incidents: API response:", result);
+      console.log("My Incidents: Fetching all Solman tickets (no assigned_to filter)");
+
       if (response.ok) {
-        setTickets(result.tickets || []);
+        const tickets = result.tickets || [];
+        console.log(`My Incidents: Found ${tickets.length} tickets`);
+
+        setTickets(tickets);
+      } else {
+        console.error("My Incidents: API error:", result);
+        setTickets([]);
       }
     } catch (err) {
       console.error("Error fetching tickets:", err);
+      setTickets([]);
     } finally {
       setLoading(false);
     }
@@ -79,7 +181,7 @@ function MyIncidentsContent() {
       "In Progress": "bg-yellow-100 text-yellow-800",
       Assigned: "bg-purple-100 text-purple-800",
       Resolved: "bg-green-100 text-green-800",
-      Closed: "bg-gray-100 text-gray-800"
+      Closed: "bg-gray-100 text-gray-800",
     };
     return colors[status] || "bg-gray-100 text-gray-800";
   };
@@ -89,7 +191,7 @@ function MyIncidentsContent() {
       Critical: "bg-red-600 text-white",
       High: "bg-orange-500 text-white",
       Medium: "bg-yellow-500 text-white",
-      Low: "bg-green-500 text-white"
+      Low: "bg-green-500 text-white",
     };
     return colors[priority] || "bg-gray-500 text-white";
   };
@@ -109,7 +211,10 @@ function MyIncidentsContent() {
               </button>
               <div className="text-xl font-bold">SAP</div>
               <div className="flex items-center gap-2 px-3 py-1.5 bg-white/10 rounded-lg">
-                <span>My Incidents ({filteredTickets.length})</span>
+                <span>
+                  My Incidents ({filteredTickets.length}{" "}
+                  {filteredTickets.length === 1 ? "ticket" : "tickets"})
+                </span>
               </div>
             </div>
             <div className="flex items-center gap-4">
@@ -126,7 +231,10 @@ function MyIncidentsContent() {
 
       {/* Main Content - Master Detail Layout */}
       <main className="max-w-7xl mx-auto px-6 py-6">
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden flex" style={{ height: "calc(100vh - 200px)" }}>
+        <div
+          className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden flex"
+          style={{ height: "calc(100vh - 200px)" }}
+        >
           {/* Left Panel - Master List */}
           <div className="w-1/3 border-r border-gray-200 flex flex-col">
             {/* Search Bar */}
@@ -154,14 +262,18 @@ function MyIncidentsContent() {
               {loading ? (
                 <div className="p-8 text-center text-gray-500">Loading...</div>
               ) : filteredTickets.length === 0 ? (
-                <div className="p-8 text-center text-gray-500">No incidents found</div>
+                <div className="p-8 text-center text-gray-500">
+                  No incidents found
+                </div>
               ) : (
                 filteredTickets.map((ticket) => (
                   <div
                     key={ticket.id}
                     onClick={() => fetchTicketDetails(ticket.id)}
                     className={`p-4 border-b border-gray-100 cursor-pointer hover:bg-blue-50 transition ${
-                      selectedTicket?.id === ticket.id ? "bg-blue-50 border-l-4 border-blue-600" : ""
+                      selectedTicket?.id === ticket.id
+                        ? "bg-blue-50 border-l-4 border-blue-600"
+                        : ""
                     }`}
                   >
                     <div className="flex items-start justify-between mb-2">
@@ -287,17 +399,31 @@ function MyIncidentsContent() {
                           />
                         </div>
                         <button className="p-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition">
-                          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                          <svg
+                            className="w-5 h-5"
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth={2}
+                              d="M9 5l7 7-7 7"
+                            />
                           </svg>
                         </button>
                       </div>
-                      <div className="text-center text-gray-500 py-8">No data</div>
+                      <div className="text-center text-gray-500 py-8">
+                        No data
+                      </div>
                     </div>
                   )}
 
                   {activeTab === "attachments" && (
-                    <div className="text-center text-gray-500 py-8">No attachments</div>
+                    <div className="text-center text-gray-500 py-8">
+                      No attachments
+                    </div>
                   )}
 
                   {activeTab === "details" && (
@@ -308,7 +434,8 @@ function MyIncidentsContent() {
                         </label>
                         <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
                           <p className="text-gray-900 whitespace-pre-wrap">
-                            {selectedTicket.description || "No description provided"}
+                            {selectedTicket.description ||
+                              "No description provided"}
                           </p>
                         </div>
                       </div>
@@ -318,21 +445,27 @@ function MyIncidentsContent() {
                           <label className="block text-sm font-medium text-gray-700 mb-2">
                             Incident Type
                           </label>
-                          <p className="text-gray-900">{selectedTicket.incident_type || "N/A"}</p>
+                          <p className="text-gray-900">
+                            {selectedTicket.incident_type || "N/A"}
+                          </p>
                         </div>
                         <div>
                           <label className="block text-sm font-medium text-gray-700 mb-2">
                             Requester
                           </label>
                           <p className="text-gray-900">
-                            {selectedTicket.requester_name || selectedTicket.requester_email || "N/A"}
+                            {selectedTicket.requester_name ||
+                              selectedTicket.requester_email ||
+                              "N/A"}
                           </p>
                         </div>
                         <div>
                           <label className="block text-sm font-medium text-gray-700 mb-2">
                             Assigned To
                           </label>
-                          <p className="text-gray-900">{selectedTicket.assigned_to || "Unassigned"}</p>
+                          <p className="text-gray-900">
+                            {selectedTicket.assigned_to || "Unassigned"}
+                          </p>
                         </div>
                         <div>
                           <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -340,7 +473,9 @@ function MyIncidentsContent() {
                           </label>
                           <p className="text-gray-900">
                             {selectedTicket.created_at
-                              ? new Date(selectedTicket.created_at).toLocaleString()
+                              ? new Date(
+                                  selectedTicket.created_at
+                                ).toLocaleString()
                               : "N/A"}
                           </p>
                         </div>
@@ -363,13 +498,14 @@ function MyIncidentsContent() {
 
 export default function MyIncidentsPage() {
   return (
-    <Suspense fallback={
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50/30 to-blue-100 flex items-center justify-center">
-        <div className="text-gray-600">Loading...</div>
-      </div>
-    }>
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50/30 to-blue-100 flex items-center justify-center">
+          <div className="text-gray-600">Loading...</div>
+        </div>
+      }
+    >
       <MyIncidentsContent />
     </Suspense>
   );
 }
-

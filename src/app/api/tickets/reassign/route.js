@@ -83,12 +83,36 @@ export async function POST(request) {
       );
     }
 
-    // Get ticket to verify current assignment
-    const { data: ticket, error: ticketError } = await supabase
+    // Get ticket to verify current assignment - check both ticket_details and solman_tickets
+    let ticket = null;
+    let ticketSource = null; // "glpi" or "solman"
+    let ticketError = null;
+
+    // First, try ticket_details (GLPI tickets)
+    const { data: glpiTicket, error: glpiError } = await supabase
       .from("ticket_details")
       .select("id, _users_id_assign, _groups_assign_id, status_id")
       .eq("id", ticket_id)
-      .single();
+      .maybeSingle();
+
+    if (glpiTicket) {
+      ticket = glpiTicket;
+      ticketSource = "glpi";
+    } else {
+      // If not found in ticket_details, try solman_tickets
+      const { data: solmanTicket, error: solmanError } = await supabase
+        .from("solman_tickets")
+        .select("id, assigned_to, group_assigned_id, status")
+        .eq("id", ticket_id)
+        .maybeSingle();
+
+      if (solmanTicket) {
+        ticket = solmanTicket;
+        ticketSource = "solman";
+      } else {
+        ticketError = solmanError || glpiError;
+      }
+    }
 
     if (ticketError || !ticket) {
       return NextResponse.json({ error: "Ticket not found" }, { status: 404 });
@@ -123,11 +147,11 @@ export async function POST(request) {
 
     // Optional: If admin is a team head, they can only reassign their team's tickets
     // If you want admins to reassign ANY ticket, remove this check
-    if (
-      user.is_team_head &&
-      user.team_id &&
-      ticket._groups_assign_id !== user.team_id
-    ) {
+    const ticketGroupId =
+      ticketSource === "solman"
+        ? ticket.group_assigned_id
+        : ticket._groups_assign_id;
+    if (user.is_team_head && user.team_id && ticketGroupId !== user.team_id) {
       return NextResponse.json(
         {
           error: "Team heads can only reassign tickets from their own team",
@@ -148,12 +172,73 @@ export async function POST(request) {
       }
 
       try {
-        result = await ticketAssignment.reassignTicket(
-          ticket_id,
-          from_user_id,
-          to_user_id,
-          reason
-        );
+        // Handle Solman tickets differently (they use assigned_to as text field)
+        if (ticketSource === "solman") {
+          // Get the target user's info to store in assigned_to field
+          const { data: targetUser, error: targetUserError } = await supabase
+            .from("users")
+            .select("user_id, full_name, email, username")
+            .eq("user_id", to_user_id)
+            .maybeSingle();
+
+          if (targetUserError || !targetUser) {
+            return NextResponse.json(
+              { error: "Target user not found" },
+              { status: 404 }
+            );
+          }
+
+          // Update Solman ticket directly
+          const { error: updateError } = await supabase
+            .from("solman_tickets")
+            .update({
+              assigned_to: targetUser.user_id, // Store user_id as text
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", ticket_id);
+
+          if (updateError) {
+            console.error("Error updating Solman ticket:", updateError);
+            return NextResponse.json(
+              {
+                error: "Failed to reassign Solman ticket",
+                details: updateError.message,
+              },
+              { status: 500 }
+            );
+          }
+
+          // Create escalation history record
+          const { error: historyError } = await supabase
+            .from("escalation_history")
+            .insert({
+              ticket_id: ticket_id,
+              from_user_id: ticket.assigned_to, // Current assignee (text field)
+              to_user_id: to_user_id,
+              escalation_type: "reassign",
+              reason: reason,
+              created_at: new Date().toISOString(),
+            });
+
+          if (historyError) {
+            console.error("Error creating escalation history:", historyError);
+            // Don't fail the reassignment if history creation fails
+          }
+
+          result = {
+            success: true,
+            ticketId: ticket_id,
+            assignedTo: to_user_id,
+          };
+        } else {
+          // Handle GLPI tickets using the ticketAssignment service
+          result = await ticketAssignment.reassignTicket(
+            ticket_id,
+            from_user_id,
+            to_user_id,
+            reason
+          );
+        }
       } catch (error) {
         console.error("Error reassigning ticket:", error);
         return NextResponse.json(
@@ -205,13 +290,41 @@ export async function POST(request) {
       }
     }
 
-    // Update SLA tracking after reassignment
-    try {
-      await slaEngine.processTicketSla(ticket_id);
-      console.log(`✅ SLA updated for reassigned ticket ${ticket_id}`);
-    } catch (slaError) {
-      console.error("SLA update error (non-critical):", slaError);
-      // Don't fail the reassignment if SLA update fails
+    // Update SLA tracking after reassignment (only for GLPI tickets, not Solman)
+    // Solman tickets don't have SLA tracking
+    if (ticketSource === "glpi") {
+      try {
+        // First, explicitly reset SLA status to pending and clear resolved_at
+        // This ensures the ticket gets a fresh SLA start for the new assignee
+        const { error: resetError } = await supabase
+          .from("sla_tracking")
+          .update({
+            resolution_status: "pending",
+            response_status: "pending",
+            resolved_at: null,
+            responded_at: null,
+          })
+          .eq("ticket_id", ticket_id);
+
+        if (resetError) {
+          console.error("Error resetting SLA status:", resetError);
+        } else {
+          console.log(
+            `✅ SLA status reset to pending for reassigned ticket ${ticket_id}`
+          );
+        }
+
+        // Then process SLA to recalculate deadlines from reassignment time
+        await slaEngine.processTicketSla(ticket_id);
+        console.log(`✅ SLA updated for reassigned ticket ${ticket_id}`);
+      } catch (slaError) {
+        console.error("SLA update error (non-critical):", slaError);
+        // Don't fail the reassignment if SLA update fails
+      }
+    } else {
+      console.log(
+        `ℹ️ Skipping SLA tracking update for Solman ticket ${ticket_id} (Solman tickets don't have SLA tracking)`
+      );
     }
 
     return NextResponse.json({

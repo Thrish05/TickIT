@@ -192,37 +192,8 @@ export default function SlaStatusCard({ ticketId }) {
         )}
       </div>
 
-      {/* Response SLA */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-gray-600">
-            Response Time
-          </span>
-          <span
-            className={`text-xs px-2 py-1 rounded font-semibold ${getStatusBadge(
-              slaData.response_status
-            )}`}
-          >
-            {slaData.response_status?.toUpperCase() || "PENDING"}
-          </span>
-        </div>
-        <ProgressBar
-          remaining={slaData.time_remaining_response || 0}
-          total={responseTotal}
-          status={slaData.response_status}
-          label="Time Remaining"
-        />
-        <div className="text-xs text-gray-500">
-          Deadline: {formatDate(slaData.response_deadline)}
-        </div>
-        {slaData.responded_at && (
-          <div className="text-xs text-green-600">
-            ✓ Responded: {formatDate(slaData.responded_at)}
-          </div>
-        )}
-      </div>
-
-      <div className="border-t border-gray-200/50 pt-3"></div>
+      {/* Response SLA - REMOVED: Since tickets are auto-assigned, response is always instant */}
+      {/* Response time = Resolution time now, so we only show resolution time */}
 
       {/* Resolution SLA */}
       <div className="space-y-3">
@@ -272,29 +243,32 @@ export default function SlaStatusCard({ ticketId }) {
         </div>
       </div>
 
-      {/* Alerts */}
-      {alerts.length > 0 && (
+      {/* Alerts - Only show resolution alerts (response alerts are disabled) */}
+      {alerts.filter((alert) => alert.alert_category !== "response").length >
+        0 && (
         <div className="border-t border-gray-200/50 pt-3 space-y-2">
           <h4 className="text-xs font-semibold text-gray-700">Recent Alerts</h4>
           <div className="space-y-1 max-h-32 overflow-y-auto">
-            {alerts.slice(0, 3).map((alert) => (
-              <div
-                key={alert.id}
-                className={`text-xs px-2 py-1 rounded ${getAlertColor(
-                  alert.alert_type
-                )}`}
-              >
-                <div className="font-medium">{alert.alert_category}</div>
-                <div className="text-xs opacity-90">{alert.message}</div>
-                <div className="text-xs opacity-75 mt-1">
-                  {formatDate(alert.sent_at)}
+            {alerts
+              .filter((alert) => alert.alert_category !== "response") // Filter out response alerts
+              .slice(0, 3)
+              .map((alert) => (
+                <div
+                  key={alert.id}
+                  className={`text-xs px-2 py-1 rounded ${getAlertColor(
+                    alert.alert_type
+                  )}`}
+                >
+                  <div className="font-medium">{alert.alert_category}</div>
+                  <div className="text-xs opacity-90">{alert.message}</div>
+                  <div className="text-xs opacity-75 mt-1">
+                    {formatDate(alert.sent_at)}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
           </div>
         </div>
       )}
     </div>
   );
 }
-

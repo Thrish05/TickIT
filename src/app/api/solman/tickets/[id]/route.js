@@ -127,6 +127,78 @@ export async function PUT(request, { params }) {
       );
     }
 
+    // Send SMS notification to ticket requester when ticket is resolved (status = "Solved")
+    if (updateData.status === "Solved" || data?.status === "Solved") {
+      try {
+        const ticketTitle = data.title || `Ticket #${id}`;
+        let requesterPhone = null;
+        let requesterName = null;
+
+        // Get requester email from ticket
+        const requesterEmail = data.requester_email;
+
+        // Try to get phone number from users table by email
+        if (requesterEmail) {
+          const { data: user } = await supabase
+            .from("users")
+            .select("phone_number, full_name")
+            .eq("email", requesterEmail)
+            .single();
+
+          if (user) {
+            requesterPhone = user.phone_number;
+            requesterName = user.full_name || requesterEmail;
+          }
+        }
+
+        // Also try requester_name if phone wasn't found
+        if (!requesterPhone && data.requester_name) {
+          // Try to find by name (less reliable)
+          const { data: userByName } = await supabase
+            .from("users")
+            .select("phone_number, full_name")
+            .ilike("full_name", `%${data.requester_name}%`)
+            .single();
+          
+          if (userByName?.phone_number) {
+            requesterPhone = userByName.phone_number;
+            requesterName = userByName.full_name || data.requester_name;
+          }
+        }
+
+        if (requesterPhone) {
+          // Send SMS to requester
+          const smsMessage = `Your ticket "${ticketTitle}" (Ticket #${id}) has been resolved. Thank you for using our support service.`;
+          
+          const smsResult = await fast2smsService.sendSMS(
+            requesterPhone,
+            smsMessage,
+            { route: "q" } // Quick transactional route
+          );
+
+          if (smsResult.success) {
+            console.log(
+              `📱 Resolution SMS sent to requester ${requesterName || requesterEmail || "Unknown"} (${requesterPhone}) for ticket ${id}`
+            );
+          } else {
+            console.error(
+              `❌ Failed to send resolution SMS: ${smsResult.error}`
+            );
+          }
+        } else {
+          console.warn(
+            `⚠️ Skipping resolution SMS - requester has no phone number for ticket ${id}`
+          );
+        }
+      } catch (smsError) {
+        // Don't fail the ticket resolution if SMS fails
+        console.error(
+          `❌ Error sending resolution SMS (non-critical):`,
+          smsError.message
+        );
+      }
+    }
+
     return NextResponse.json({
       success: true,
       ticket: data,

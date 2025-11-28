@@ -38,7 +38,7 @@ export async function GET(request) {
 
 /**
  * POST /api/knowledge-base/articles
- * Create a new article (admin only)
+ * Create a new article (admin and super admin only)
  */
 export async function POST(request) {
   try {
@@ -50,7 +50,23 @@ export async function POST(request) {
       category = 'General',
       tags = [],
       status = 'draft',
+      user_role, // User role passed from client
     } = body;
+
+    // Permission check: Only admins and super admins can create articles
+    // Also check user_id from body (for team admins like admin_software)
+    const normalizedRole = user_role?.toLowerCase().replace(/\s+/g, '_') || '';
+    const userId = body.user_id?.toLowerCase() || '';
+    
+    const isRoleAdmin = normalizedRole === 'admin' || normalizedRole === 'super_admin';
+    const isUserIdAdmin = userId.startsWith('admin_');
+    
+    if (!isRoleAdmin && !isUserIdAdmin) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Only admins and super admins can create knowledge base articles' },
+        { status: 403 }
+      );
+    }
 
     // Validation
     if (!title || !content) {

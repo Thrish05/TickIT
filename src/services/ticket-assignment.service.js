@@ -51,7 +51,7 @@ class TicketAssignmentService {
           );
           return await this.assignTicketToSpecificMember(
             ticketId,
-            teamHead.glpi_user_id || teamHead.user_id,
+            teamHead.user_id,
             "system_assign",
             "No available members, assigned to team head (support employee)"
           );
@@ -69,7 +69,8 @@ class TicketAssignmentService {
       // Assign ticket to this member
       // Use userId from member object (set in getLeastBusyMember)
       // This ensures we use the correct user_id for support employees only
-      const userId = member.userId || member.glpi_user_id || member.user_id;
+      // The _users_id_assign column references users.user_id, not glpi_id
+      const userId = member.userId || member.user_id;
 
       // Double-check: verify this is a support employee, not an admin
       if (member.role !== "support employee") {
@@ -140,13 +141,28 @@ class TicketAssignmentService {
 
       const previousAssignee = ticket._users_id_assign;
 
+      // When reassigning a ticket, always set status to "Pending" (status_id: 4)
+      // This indicates the ticket is awaiting action from the new assignee
+      // For normal assignments (not reassignments), set to "Processing (assigned)" (status_id: 2)
+      let newStatusId = 2; // Default: Processing (assigned)
+      let newStatusLabel = "Processing (assigned)";
+
+      if (escalationType === "reassign") {
+        // All reassignments should be set to "Pending" - ticket is awaiting new assignee's attention
+        newStatusId = 4;
+        newStatusLabel = "Pending";
+        console.log(
+          `📋 Ticket ${ticketId} reassigned - setting status to "Pending" (awaiting new assignee)`
+        );
+      }
+
       // Update ticket assignment
       const { data: updatedTicket, error: updateError } = await supabase
         .from(TICKET_TABLE)
         .update({
           _users_id_assign: userId,
-          status_id: 2, // Processing (assigned)
-          status_label: "Processing (assigned)",
+          status_id: newStatusId,
+          status_label: newStatusLabel,
           updated_at: new Date().toISOString(),
         })
         .eq("id", ticketId)
@@ -247,7 +263,7 @@ class TicketAssignmentService {
       // Get team head
       const { data: teamHead, error: headError } = await supabase
         .from("users")
-        .select("user_id, glpi_user_id, full_name")
+        .select("user_id, glpi_id, full_name")
         .eq("team_id", teamId)
         .eq("is_team_head", true)
         .maybeSingle();
@@ -257,7 +273,9 @@ class TicketAssignmentService {
       }
 
       // Assign to team head
-      const headUserId = teamHead.glpi_user_id || teamHead.user_id;
+      // Always use user_id for assignment (not glpi_id)
+      // The _users_id_assign column references users.user_id
+      const headUserId = teamHead.user_id;
       return await this.assignTicketToSpecificMember(
         ticketId,
         headUserId,

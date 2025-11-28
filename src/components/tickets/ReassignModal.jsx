@@ -145,33 +145,77 @@ export default function ReassignModal({ ticket, isOpen, onClose, onSuccess }) {
     setError(null);
 
     try {
+      // Prepare request body
+      const requestBody = {
+        ticket_id: ticket.id,
+        from_user_id: currentAdmin?.user_id, // Admin performing the reassignment
+        to_user_id: selectedMember.user_id,
+        reason: reason.trim(),
+      };
+
+      console.log("ReassignModal: Sending reassignment request:", {
+        ticket_id: requestBody.ticket_id,
+        from_user_id: requestBody.from_user_id,
+        to_user_id: requestBody.to_user_id,
+        has_reason: !!requestBody.reason,
+      });
+
       // from_user_id should be the admin doing the reassignment, not the current assignee
       const response = await fetch("/api/tickets/reassign", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ticket_id: ticket.id,
-          from_user_id: currentAdmin?.user_id, // Admin performing the reassignment
-          to_user_id: selectedMember.user_id,
-          reason: reason.trim(),
-        }),
+        body: JSON.stringify(requestBody),
       });
 
-      const data = await response.json();
+      console.log(
+        "ReassignModal: Response status:",
+        response.status,
+        response.statusText
+      );
 
-      if (!response.ok || !data.success) {
+      let data;
+      try {
+        data = await response.json();
+      } catch (jsonError) {
+        // If response is not JSON, get text instead
+        const text = await response.text();
+        console.error("Reassignment API error - non-JSON response:", {
+          status: response.status,
+          statusText: response.statusText,
+          text: text,
+        });
+        throw new Error(
+          `Server error (${response.status}): ${text || response.statusText}`
+        );
+      }
+
+      if (!response.ok) {
         // Log full error details for debugging
         console.error("Reassignment API error:", {
           status: response.status,
           statusText: response.statusText,
-          error: data.error,
-          details: data.details,
-          data: data,
+          error: data?.error,
+          details: data?.details,
+          message: data?.message,
+          fullResponse: data,
         });
 
-        // Show detailed error message
+        // Show detailed error message - check multiple possible error fields
         const errorMessage =
-          data.error || data.details || "Failed to reassign ticket";
+          data?.error ||
+          data?.details ||
+          data?.message ||
+          `Failed to reassign ticket (${response.status})`;
+        throw new Error(errorMessage);
+      }
+
+      // Check for success field if response is ok
+      if (data.success === false) {
+        const errorMessage =
+          data?.error ||
+          data?.details ||
+          data?.message ||
+          "Failed to reassign ticket";
         throw new Error(errorMessage);
       }
 
@@ -319,43 +363,42 @@ export default function ReassignModal({ ticket, isOpen, onClose, onSuccess }) {
               )}
             </div>
           </div>
-        </form>
 
-        {/* Footer */}
-        <div className="border-t border-gray-200 p-6 bg-gray-50 flex items-center justify-between">
-          <p className="text-sm text-gray-600">
-            <AlertCircle className="w-4 h-4 inline mr-1" />
-            The new assignee will see this ticket in their Support Dashboard
-          </p>
-          <div className="flex gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={submitting}
-              className="px-4 py-2 text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              onClick={handleSubmit}
-              disabled={!selectedMember || !reason.trim() || submitting}
-              className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2 font-medium"
-            >
-              {submitting ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                  Reassigning...
-                </>
-              ) : (
-                <>
-                  <ArrowRight className="w-4 h-4" />
-                  Reassign Ticket
-                </>
-              )}
-            </button>
+          {/* Footer - Inside form so submit button works */}
+          <div className="border-t border-gray-200 mt-6 pt-6 flex items-center justify-between">
+            <p className="text-sm text-gray-600">
+              <AlertCircle className="w-4 h-4 inline mr-1" />
+              The new assignee will see this ticket in their Support Dashboard
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={submitting}
+                className="px-4 py-2 text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!selectedMember || !reason.trim() || submitting}
+                className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2 font-medium cursor-pointer"
+              >
+                {submitting ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                    Reassigning...
+                  </>
+                ) : (
+                  <>
+                    <ArrowRight className="w-4 h-4" />
+                    Reassign Ticket
+                  </>
+                )}
+              </button>
+            </div>
           </div>
-        </div>
+        </form>
       </div>
     </div>
   );

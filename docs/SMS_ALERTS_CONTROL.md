@@ -79,3 +79,4 @@ With SMS disabled:
 - **UI notifications still work**
 - **Full functionality** except actual SMS delivery
 
+

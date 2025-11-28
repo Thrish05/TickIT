@@ -28,13 +28,13 @@ const fadeUp = {
 // ------------------------------
 // Enhanced Markdown Renderer with Theme Support
 // ------------------------------
-const MarkdownRenderer = ({ children, isDark = false }) => (
+const MarkdownRenderer = ({ children, isDark = false, isUser = false }) => (
   <ReactMarkdown
     components={{
       p: ({ node, ...props }) => (
         <p
           className={`mb-3 leading-relaxed ${
-            isDark ? "text-gray-300" : "text-gray-700"
+            isUser ? "text-white" : isDark ? "text-gray-300" : "text-gray-700"
           }`}
           {...props}
         />
@@ -46,19 +46,19 @@ const MarkdownRenderer = ({ children, isDark = false }) => (
         <ol className="list-decimal ml-5 mb-3 space-y-2" {...props} />
       ),
       li: ({ node, ...props }) => (
-        <li className={isDark ? "text-gray-300" : "text-gray-700"} {...props} />
+        <li className={isUser ? "text-white" : isDark ? "text-gray-300" : "text-gray-700"} {...props} />
       ),
       strong: ({ node, ...props }) => (
         <strong
           className={`font-semibold ${
-            isDark ? "text-gray-100" : "text-gray-900"
+            isUser ? "text-white" : isDark ? "text-gray-100" : "text-gray-900"
           }`}
           {...props}
         />
       ),
       em: ({ node, ...props }) => (
         <em
-          className={`italic ${isDark ? "text-gray-200" : "text-gray-800"}`}
+          className={`italic ${isUser ? "text-white" : isDark ? "text-gray-200" : "text-gray-800"}`}
           {...props}
         />
       ),
@@ -69,7 +69,9 @@ const MarkdownRenderer = ({ children, isDark = false }) => (
               ? "px-2 py-1 rounded-md text-sm font-medium"
               : "block p-4 rounded-lg text-sm my-3"
           } ${
-            isDark
+            isUser
+              ? "bg-blue-500/30 border-blue-400/50 text-white"
+              : isDark
               ? "bg-gray-800 border-gray-700 text-gray-200"
               : "bg-gradient-to-r from-gray-50 to-gray-100 border border-gray-200 text-gray-800"
           } font-mono`}
@@ -79,7 +81,9 @@ const MarkdownRenderer = ({ children, isDark = false }) => (
       pre: ({ node, ...props }) => (
         <pre
           className={`${
-            isDark
+            isUser
+              ? "bg-blue-500/30 border-blue-400/50"
+              : isDark
               ? "bg-gray-800 border-gray-700"
               : "bg-gradient-to-r from-gray-50 to-gray-100 border border-gray-200"
           } rounded-lg p-4 my-3 overflow-x-auto`}
@@ -92,7 +96,9 @@ const MarkdownRenderer = ({ children, isDark = false }) => (
         return (
           <a
             className={`${
-              isDark
+              isUser
+                ? "text-blue-100 hover:text-white"
+                : isDark
                 ? "text-blue-400 hover:text-blue-300"
                 : "text-blue-600 hover:text-blue-700"
             } font-medium underline underline-offset-2 transition-colors`}
@@ -106,7 +112,9 @@ const MarkdownRenderer = ({ children, isDark = false }) => (
       blockquote: ({ node, ...props }) => (
         <blockquote
           className={`border-l-4 ${
-            isDark
+            isUser
+              ? "border-blue-300 text-white bg-blue-500/20"
+              : isDark
               ? "border-blue-400 text-gray-300 bg-blue-900/20"
               : "border-blue-500 text-gray-600 bg-blue-50"
           } pl-4 my-3 italic py-2 rounded-r-lg`}
@@ -116,7 +124,7 @@ const MarkdownRenderer = ({ children, isDark = false }) => (
       table: ({ node, ...props }) => (
         <table
           className={`w-full border-collapse ${
-            isDark ? "border-gray-700" : "border-gray-300"
+            isUser ? "border-blue-400/50" : isDark ? "border-gray-700" : "border-gray-300"
           } rounded-lg overflow-hidden my-4`}
           {...props}
         />
@@ -124,7 +132,9 @@ const MarkdownRenderer = ({ children, isDark = false }) => (
       th: ({ node, ...props }) => (
         <th
           className={`${
-            isDark
+            isUser
+              ? "bg-blue-500/30 border-blue-400/50 text-white"
+              : isDark
               ? "bg-gray-800 border-gray-700 text-gray-200"
               : "bg-gradient-to-r from-gray-100 to-gray-200 border border-gray-300 text-gray-800"
           } px-4 py-3 text-left font-semibold`}
@@ -134,7 +144,9 @@ const MarkdownRenderer = ({ children, isDark = false }) => (
       td: ({ node, ...props }) => (
         <td
           className={`${
-            isDark
+            isUser
+              ? "border-blue-400/50 text-white"
+              : isDark
               ? "border-gray-700 text-gray-300"
               : "border-gray-300 text-gray-700"
           } border px-4 py-3`}
@@ -889,6 +901,52 @@ export default function ChatInterface() {
           );
           console.log("📝 Formatted KB response length:", formatted.length);
         }
+        // Check if ticket was created (and no KB found)
+        else if (
+          (data.pipeline?.result?.action === "create" ||
+            data.pipeline?.result?.ticket_created) &&
+          !data.pipeline?.prevent_ticket_creation
+        ) {
+          console.log(
+            "✅ Ticket creation detected, formatting ticket response..."
+          );
+          const ticketId =
+            data.pipeline?.result?.ticket_id ||
+            data.pipeline?.result?.data?.id ||
+            data.pipeline?.result?.glpi_response?.id ||
+            "Pending";
+          const assignedToName =
+            data.pipeline?.result?.assigned_to_name ||
+            data.pipeline?.result?.assignedToName ||
+            null;
+
+          formatted = `## ✅ Ticket Created Successfully
+
+Your support ticket has been created:
+
+**Ticket ID:** #${ticketId}  
+**Status:** New  
+${
+  assignedToName
+    ? `**Assigned To:** ${assignedToName} (automatically assigned based on workload)`
+    : "**Assigned To:** Will be assigned shortly"
+}
+
+### What Happens Next?
+1. You'll receive a confirmation email within 5 minutes
+2. ${
+            assignedToName
+              ? `Support team member **${assignedToName}** has been automatically assigned`
+              : "A support team member will be assigned"
+          } based on workload
+3. You'll get your first update within 2 business hours
+
+### Need Immediate Help?
+- 📧 Email: helpdesk@powergrid.com
+- 📞 Phone: x5555
+
+We'll keep you updated on the progress of your ticket.`;
+        }
         // Check if this is a general query response (from self-service)
         else if (
           data.pipeline?.result?.action === "general" &&
@@ -1191,7 +1249,7 @@ Error: ${err.message || "Unknown error"}`,
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-colors ${
                   isDark
                     ? "bg-gray-800 hover:bg-gray-700 text-white"
-                    : "bg-white hover:bg-gray-100 text-gray-900 border border-gray-200"
+                    : "bg-white hover:bg-gray-100 text-gray-800 border border-gray-200"
                 } shadow-sm`}
               >
                 <svg
@@ -1530,12 +1588,12 @@ Error: ${err.message || "Unknown error"}`,
                             isUser
                               ? "max-w-[85%] md:max-w-[70%] bg-gradient-to-br from-blue-600 to-blue-700 text-white rounded-br-xl"
                               : isDark
-                              ? "max-w-[85%] md:max-w-[70%] bg-gray-800 border border-gray-700 text-gray-100 rounded-bl-xl shadow-sm"
+                              ? "max-w-[85%] md:max-w-[70%] bg-gray-800 border border-gray-700 text-white rounded-bl-xl shadow-sm"
                               : "max-w-[85%] md:max-w-[70%] bg-white border border-gray-200/80 text-gray-800 rounded-bl-xl shadow-sm"
                           }`}
                         >
                           <div className="prose prose-sm max-w-none">
-                            <MarkdownRenderer isDark={isDark && !isUser}>
+                            <MarkdownRenderer isDark={isDark} isUser={isUser}>
                               {msg.content}
                             </MarkdownRenderer>
                           </div>

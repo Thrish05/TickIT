@@ -26,7 +26,7 @@ export default function RouteGuard({ children, allowedRoles = [] }) {
             if (user?.team_id) {
               destination = "/support";
             } else {
-              destination = "/admin";
+              destination = "/dashboard";
             }
           }
           router.push(destination);
@@ -57,7 +57,7 @@ export default function RouteGuard({ children, allowedRoles = [] }) {
             if (user?.team_id) {
               destination = "/support";
             } else {
-              destination = "/admin";
+              destination = "/dashboard";
             }
           }
           router.push(destination);

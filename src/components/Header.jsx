@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, usePathname } from "next/navigation";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { clearUser, getUser } from "@/lib/auth";
 
 export default function Header() {
@@ -9,7 +9,13 @@ export default function Header() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const user = getUser();
+  const [user, setUser] = useState(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+    setUser(getUser());
+  }, []);
 
   // Example dataset (replace with API, tickets, or DB query)
   const data = [
@@ -69,10 +75,10 @@ export default function Header() {
             {/* User name and role */}
             <div className="flex flex-col md:text-sm text-xs">
               <span className="bg-[linear-gradient(270deg,#1d4ed8,#10b981,#8b5cf6)] bg-[length:200%_200%] bg-clip-text text-transparent text-md w-full text-right animate-[gradientMove_2s_ease_infinite]">
-                {user?.full_name || "User"}
+                {mounted ? (user?.full_name || "User") : "User"}
               </span>
               <span className="text-gray-400">
-                {user?.role === "admin" ? "Administrator" : user?.role === "support employee" ? "Support Employee" : "Employee"}
+                {mounted ? (user?.role === "admin" ? "Administrator" : user?.role === "support employee" ? "Support Employee" : "Employee") : "Employee"}
               </span>
             </div>
             {/* Inline keyframes for the moving gradient */}

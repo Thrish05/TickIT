@@ -49,12 +49,13 @@ export async function GET(request, { params }) {
 
 /**
  * PUT /api/knowledge-base/articles/[id]
- * Update an article
+ * Update an article (admin and super admin only)
  */
 export async function PUT(request, { params }) {
   try {
     const { id } = await params;
     const body = await request.json();
+    const { user_role } = body; // User role passed from client
 
     if (!id) {
       return NextResponse.json(
@@ -63,7 +64,25 @@ export async function PUT(request, { params }) {
       );
     }
 
-    const article = await updateArticle(id, body);
+    // Permission check: Only admins and super admins can update articles
+    // Also check user_id from body (for team admins like admin_software)
+    const normalizedRole = user_role?.toLowerCase().replace(/\s+/g, '_') || '';
+    const userId = body.user_id?.toLowerCase() || '';
+    
+    const isRoleAdmin = normalizedRole === 'admin' || normalizedRole === 'super_admin';
+    const isUserIdAdmin = userId.startsWith('admin_');
+    
+    if (!isRoleAdmin && !isUserIdAdmin) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Only admins and super admins can update knowledge base articles' },
+        { status: 403 }
+      );
+    }
+
+    // Remove user_role from body before updating
+    const { user_role: _, ...updateData } = body;
+
+    const article = await updateArticle(id, updateData);
 
     return NextResponse.json({
       success: true,
@@ -81,16 +100,33 @@ export async function PUT(request, { params }) {
 
 /**
  * DELETE /api/knowledge-base/articles/[id]
- * Delete an article
+ * Delete an article (admin and super admin only)
  */
 export async function DELETE(request, { params }) {
   try {
     const { id } = await params;
+    const { searchParams } = new URL(request.url);
+    const user_role = searchParams.get('user_role'); // Get user role from query params
 
     if (!id) {
       return NextResponse.json(
         { error: 'Article ID is required' },
         { status: 400 }
+      );
+    }
+
+    // Permission check: Only admins and super admins can delete articles
+    // Also check user_id from query params (for team admins like admin_software)
+    const normalizedRole = user_role?.toLowerCase().replace(/\s+/g, '_') || '';
+    const userId = searchParams.get('user_id')?.toLowerCase() || '';
+    
+    const isRoleAdmin = normalizedRole === 'admin' || normalizedRole === 'super_admin';
+    const isUserIdAdmin = userId.startsWith('admin_');
+    
+    if (!isRoleAdmin && !isUserIdAdmin) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Only admins and super admins can delete knowledge base articles' },
+        { status: 403 }
       );
     }
 

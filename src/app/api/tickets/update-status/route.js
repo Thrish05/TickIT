@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { slaEngine } from "@/services/sla-engine.service";
+import { fast2smsService } from "@/services/fast2sms.service";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -106,6 +107,61 @@ export async function POST(request) {
     } catch (slaError) {
       console.error("SLA update error (non-critical):", slaError);
       // Don't fail the update if SLA update fails
+    }
+
+    // Send SMS notification to ticket requester when ticket is resolved (status_id = 5)
+    if (status_id === 5) {
+      try {
+        // Get ticket requester information
+        const { data: requesterData, error: requesterError } = await supabase
+          .from("ticket_details")
+          .select(
+            `
+            id,
+            name,
+            _users_requester_id,
+            users: _users_requester_id (user_id, email, full_name, phone_number)
+          `
+          )
+          .eq("id", ticket_id)
+          .single();
+
+        if (!requesterError && requesterData?.users) {
+          const requester = requesterData.users;
+          const ticketTitle = requesterData.name || `Ticket #${ticket_id}`;
+
+          if (requester.phone_number) {
+            // Send SMS to requester
+            const smsMessage = `Your ticket "${ticketTitle}" (Ticket #${ticket_id}) has been resolved. Thank you for using our support service.`;
+            
+            const smsResult = await fast2smsService.sendSMS(
+              requester.phone_number,
+              smsMessage,
+              { route: "q" } // Quick transactional route
+            );
+
+            if (smsResult.success) {
+              console.log(
+                `📱 Resolution SMS sent to requester ${requester.full_name || requester.email} (${requester.phone_number}) for ticket ${ticket_id}`
+              );
+            } else {
+              console.error(
+                `❌ Failed to send resolution SMS: ${smsResult.error}`
+              );
+            }
+          } else {
+            console.warn(
+              `⚠️ Skipping resolution SMS - requester has no phone number for ticket ${ticket_id}`
+            );
+          }
+        }
+      } catch (smsError) {
+        // Don't fail the ticket resolution if SMS fails
+        console.error(
+          `❌ Error sending resolution SMS (non-critical):`,
+          smsError.message
+        );
+      }
     }
 
     return NextResponse.json({

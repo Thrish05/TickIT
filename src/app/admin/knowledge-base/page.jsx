@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, AnimatePresence } from "framer-motion";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Head from "next/head";
 import ReactMarkdown from "react-markdown";
@@ -50,6 +50,40 @@ export default function KnowledgeBaseAdminPage() {
   const [deleteConfirm, setDeleteConfirm] = useState(null); // { articleId, title }
   const [viewingArticle, setViewingArticle] = useState(null); // Article being viewed
   const user = getUser();
+
+  // Helper function to check if user is admin or super admin (including team admins)
+  // Use useMemo to ensure it's reactive to user changes
+  const canEditArticles = useMemo(() => {
+    if (!user) {
+      console.log('[KB Admin] No user found');
+      return false;
+    }
+    const role = user.role?.toLowerCase().replace(/\s+/g, '_') || '';
+    const userId = user.user_id?.toLowerCase() || '';
+    
+    // Check if role is admin or super_admin
+    const isRoleAdmin = role === 'admin' || role === 'super_admin' || role === 'super admin';
+    
+    // Also check if user_id starts with "admin_" (for team admins like admin_software)
+    const isUserIdAdmin = userId.startsWith('admin_');
+    
+    const result = isRoleAdmin || isUserIdAdmin;
+    console.log('[KB Admin] Permission check:', {
+      user,
+      role,
+      userId,
+      isRoleAdmin,
+      isUserIdAdmin,
+      canEditArticles: result
+    });
+    
+    return result;
+  }, [user]);
+
+  // Debug: Log when user or canEditArticles changes
+  useEffect(() => {
+    console.log('[KB Admin] User or permission changed:', { user, canEditArticles });
+  }, [user, canEditArticles]);
 
   const categories = ["General", "Network", "Software", "Hardware", "Account", "Security"];
 
@@ -116,7 +150,11 @@ export default function KnowledgeBaseAdminPage() {
       const response = await fetch("/api/knowledge-base/articles", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          ...formData,
+          user_role: user?.role, // Include user role for permission check
+          user_id: user?.user_id, // Include user_id for team admin check
+        }),
       });
 
       const result = await response.json();
@@ -139,7 +177,11 @@ export default function KnowledgeBaseAdminPage() {
       const response = await fetch(`/api/knowledge-base/articles/${editingArticle.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          ...formData,
+          user_role: user?.role, // Include user role for permission check
+          user_id: user?.user_id, // Include user_id for team admin check
+        }),
       });
 
       const result = await response.json();
@@ -173,7 +215,7 @@ export default function KnowledgeBaseAdminPage() {
     setDeleteConfirm(null);
 
     try {
-      const response = await fetch(`/api/knowledge-base/articles/${articleId}`, {
+      const response = await fetch(`/api/knowledge-base/articles/${articleId}?user_role=${encodeURIComponent(user?.role || '')}&user_id=${encodeURIComponent(user?.user_id || '')}`, {
         method: "DELETE",
       });
 
@@ -501,16 +543,18 @@ export default function KnowledgeBaseAdminPage() {
                 </h1>
                 <p className="text-gray-600 mt-2 text-sm sm:text-base">Manage support articles and documentation</p>
               </div>
-              <button
-                onClick={() => {
-                  resetForm();
-                  setShowCreateModal(true);
-                }}
-                className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm sm:text-base"
-              >
-                <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
-                New Article
-              </button>
+              {canEditArticles && (
+                <button
+                  onClick={() => {
+                    resetForm();
+                    setShowCreateModal(true);
+                  }}
+                  className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm sm:text-base"
+                >
+                  <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
+                  New Article
+                </button>
+              )}
             </div>
 
             {/* Filters */}
@@ -621,24 +665,30 @@ export default function KnowledgeBaseAdminPage() {
                         >
                           View
                         </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleEdit(article);
-                          }}
-                          className="px-3 py-1.5 text-sm font-medium text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDelete(article.id);
-                          }}
-                          className="px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        >
-                          Delete
-                        </button>
+                        {canEditArticles ? (
+                          <>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleEdit(article);
+                              }}
+                              className="px-3 py-1.5 text-sm font-medium text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDelete(article.id);
+                              }}
+                              className="px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                            >
+                              Delete
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-xs text-gray-400 italic">Admin only</span>
+                        )}
                       </div>
                     </td>
                   </motion.tr>
@@ -924,15 +974,32 @@ export default function KnowledgeBaseAdminPage() {
                 </div>
               </div>
               <div className="p-6 border-t border-gray-200 flex justify-end gap-3 bg-white">
-                <button
-                  onClick={() => {
-                    setViewingArticle(null);
-                    handleEdit(viewingArticle);
-                  }}
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-                >
-                  Edit Article
-                </button>
+                {canEditArticles && (
+                  <>
+                    <button
+                      onClick={() => {
+                        setViewingArticle(null);
+                        handleEdit(viewingArticle);
+                      }}
+                      className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors flex items-center gap-2"
+                    >
+                      <Edit className="w-4 h-4" />
+                      Update
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (window.confirm(`Are you sure you want to delete "${viewingArticle.title}"? This action cannot be undone.`)) {
+                          handleDelete(viewingArticle.id);
+                          setViewingArticle(null);
+                        }
+                      }}
+                      className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors flex items-center gap-2"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      Delete
+                    </button>
+                  </>
+                )}
                 <button
                   onClick={() => setViewingArticle(null)}
                   className="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors text-gray-700"

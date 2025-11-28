@@ -105,11 +105,20 @@ async function generateCreateRequestWithAI(
     1=VPN Access, 2=Network Issues, 3=Software Installation, 4=Hardware Repair,
     5=Phone/Telecom, 6=Permissions & Access, 7=Database Issues, 8=Server Issues,
     9=Security Incidents, 10=Application Access/Onboarding, 11=System Integration, 12=General IT
+    
+    ### CATEGORY FOR SAP/SOLMAN:
+    - SAP/SolMan issues should use itilcategories_id: 3 (Software Installation) or 10 (Application Access/Onboarding) depending on context
+    - For SAP access/login issues: use 10 (Application Access/Onboarding)
+    - For SAP functionality/error issues: use 3 (Software Installation) or 11 (System Integration)
 
     ### GROUP MAPPING (_groups_id_assign):
     1=Network Team (VPN, Network, Internet, WiFi, Servers, Telecom)
-    2=Software Team (Software, Applications, Permissions, Database, Security, Integration)
+    2=Software Team (Software, Applications, Permissions, Database, Security, Integration, SAP, SolMan, ERP systems, Business software, Enterprise applications)
     3=Hardware Team (Laptops, Printers, Monitors, Peripherals, Hardware Repair)
+    
+    ### IMPORTANT: SAP/SOLMAN DETECTION:
+    - If the request mentions SAP, SolMan, SolMan Solution Manager, ERP, business software, enterprise applications, or any SAP-related issues (transactions, modules, reports, workflows, etc.), ALWAYS assign to Software Team (_groups_id_assign: 2)
+    - SAP-related keywords: "SAP", "SolMan", "Solution Manager", "ERP", "SAP FICO", "SAP MM", "SAP SD", "SAP HCM", "SAP BW", "SAP Basis", "SAP transaction", "SAP module", "SAP report", "SAP workflow", "SAP system", "SAP access", "SAP login", "SAP error", "SAP issue"
 
     ### URGENCY/IMPACT/PRIORITY LOGIC:
     - urgency: Analyze time sensitivity carefully:
@@ -245,18 +254,25 @@ function validateAndCompleteTicket(
     submissionText = "Submitted via GLPI Website";
   }
 
+  // Determine team assignment
+  const teamId = parsed._groups_id_assign || parsed._groups_assign_id || detectGroupFromCategory(parsed.itilcategories_id);
+  
+  // If ticket has a team assignment, it will be auto-assigned immediately
+  // So set status to "Processing (assigned)" (2) instead of "New" (1)
+  const initialStatus = teamId ? 2 : 1; // 2 = Processing (assigned), 1 = New
+
   // Ensure all critical fields are present with sensible defaults
   const defaults = {
     name: `Support Request: ${userMessage.substring(0, 70)}`,
     content: `Original request: "${userMessage}"\n\n${submissionText}`,
-    status: 1, // new
+    status: initialStatus, // Processing if team assigned, New otherwise
     requesttypes_id: requestTypeId || 1,
     urgency: 3, // medium
     impact: 3, // medium
     priority: calculatePriority(parsed.urgency || 3, parsed.impact || 3),
     itilcategories_id: 12, // General IT
     _users_id_requester: userEmail,
-    _groups_id_assign: detectGroupFromCategory(parsed.itilcategories_id),
+    _groups_id_assign: teamId,
     type: 1, // incident
     actiontime: 30,
     global_validation: 1, // waiting approval
@@ -273,6 +289,10 @@ function validateAndCompleteTicket(
     priority:
       parsed.priority ||
       calculatePriority(parsed.urgency || 3, parsed.impact || 3),
+    // Override status if team is assigned (tickets are auto-assigned immediately)
+    status: (parsed._groups_id_assign || parsed._groups_assign_id || teamId) ? (parsed.status || 2) : (parsed.status || 1),
+    // Ensure team assignment is set
+    _groups_id_assign: parsed._groups_id_assign || parsed._groups_assign_id || teamId,
   };
 
   // Ensure request source is set if provided (override AI if needed)

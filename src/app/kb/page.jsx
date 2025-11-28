@@ -1,20 +1,7 @@
-"use client";
-
-import { motion, AnimatePresence } from "framer-motion";
-import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
-import ReactMarkdown from "react-markdown";
-import { Search, BookOpen, Tag, ArrowLeft, X } from "lucide-react";
-import { getUser } from "@/lib/auth";
+import SupportKnowledgeBasePage from "@/components/SupportKnowledgeBasePage";
 
 export default function KnowledgeBasePage() {
-  const router = useRouter();
-  const [articles, setArticles] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("all");
-  const [viewingArticle, setViewingArticle] = useState(null);
-  const user = getUser();
+  return <SupportKnowledgeBasePage />;
 
   const categories = [
     "General",

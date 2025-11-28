@@ -267,9 +267,60 @@ export async function createArticle(articleData) {
       throw error;
     }
 
+    // Generate embeddings for the article (async, don't block response)
+    // Combine title, summary, and content for embedding generation
+    const embeddingText = [
+      articleData.title.trim(),
+      articleData.summary?.trim() || '',
+      articleData.content.trim(),
+    ]
+      .filter(text => text.length > 0)
+      .join('\n\n');
+
+    if (embeddingText.length > 0) {
+      console.log(`🔮 Generating embeddings for new KB article: ${data.id}`);
+      generateAndStoreEmbedding(data.id, embeddingText).catch(err => {
+        console.error(`❌ Failed to generate embeddings for article ${data.id}:`, err);
+        // Don't throw - article creation succeeded, embeddings can be generated later
+      });
+    }
+
     return data;
   } catch (error) {
     console.error('Create KB article error:', error);
+    throw error;
+  }
+}
+
+/**
+ * Generate and store embedding for an article
+ * @param {string} articleId - Article ID
+ * @param {string} text - Text to generate embedding for
+ * @returns {Promise<void>}
+ */
+async function generateAndStoreEmbedding(articleId, text) {
+  try {
+    if (!text || text.trim().length === 0) {
+      console.warn(`⚠️ Skipping embedding generation for article ${articleId}: empty text`);
+      return;
+    }
+
+    console.log(`🔮 Generating embedding for article ${articleId} (${text.length} chars)...`);
+    const embedding = await kbEmbeddings.generateEmbedding(text);
+    
+    console.log(`💾 Storing embedding for article ${articleId}...`);
+    const { error: updateError } = await supabase
+      .from(KB_TABLE)
+      .update({ embedding })
+      .eq('id', articleId);
+
+    if (updateError) {
+      throw updateError;
+    }
+
+    console.log(`✅ Successfully generated and stored embedding for article ${articleId}`);
+  } catch (error) {
+    console.error(`❌ Error generating/storing embedding for article ${articleId}:`, error);
     throw error;
   }
 }
@@ -285,6 +336,12 @@ export async function updateArticle(id, updates) {
     const updateData = {
       updated_at: new Date().toISOString(),
     };
+
+    // Track if content-related fields changed (need to regenerate embeddings)
+    const contentChanged = 
+      updates.title !== undefined ||
+      updates.content !== undefined ||
+      updates.summary !== undefined;
 
     if (updates.title !== undefined) updateData.title = updates.title.trim();
     if (updates.content !== undefined) updateData.content = updates.content.trim();
@@ -302,6 +359,25 @@ export async function updateArticle(id, updates) {
 
     if (error) {
       throw error;
+    }
+
+    // Regenerate embeddings if content-related fields changed
+    if (contentChanged && data) {
+      const embeddingText = [
+        data.title || '',
+        data.summary || '',
+        data.content || '',
+      ]
+        .filter(text => text.length > 0)
+        .join('\n\n');
+
+      if (embeddingText.length > 0) {
+        console.log(`🔮 Regenerating embeddings for updated KB article: ${id}`);
+        generateAndStoreEmbedding(id, embeddingText).catch(err => {
+          console.error(`❌ Failed to regenerate embeddings for article ${id}:`, err);
+          // Don't throw - article update succeeded, embeddings can be regenerated later
+        });
+      }
     }
 
     return data;
